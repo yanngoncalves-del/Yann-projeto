@@ -122,3 +122,6 @@ chaves de API nem dados pessoais reais**.
 ## Yann Goncalves 
 ## Tarde
 ## Streaming de vídeo
+para baixar os itens necessarios basta entrar em um terminal e escrever isto
+pip install -r requirements.txt
+python codigo/app.py

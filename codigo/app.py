@@ -9,115 +9,135 @@ from datetime import datetime
 from flask import Flask, render_template, request
 
 # ==========================================
-# SITUAÇÃO DE APRENDIZAGEM (SA)
-# Projeto: Streaming Horror 3D (Web + SQLite + Pygame)
+# CONSTANTES E CONFIGURAÇÃO DE CAMINHOS
 # ==========================================
-
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 RAIZ_PROJETOS = os.path.abspath(os.path.join(BASE_DIR, "..", ".."))
-
-# Vasculha as pastas até encontrar o index.html
-PASTA_WEB = BASE_DIR
-for raiz, pastas, arquivos in os.walk(RAIZ_PROJETOS):
-    for arq in arquivos:
-        if arq.lower() == "index.html":
-            PASTA_WEB = raiz
-            break
-    if PASTA_WEB != BASE_DIR:
-        break
-
 ARQUIVO_BANCO = os.path.join(BASE_DIR, "banco.db")
+MIN_TAMANHO_SENHA = 4
+
+
+def localizar_pasta_web(diretorio_inicial: str, diretorio_busca: str) -> str:
+    """Procura recursivamente a pasta que contém o index.html."""
+    for raiz, _, arquivos in os.walk(diretorio_busca):
+        if any(arq.lower() == "index.html" for arq in arquivos):
+            return raiz
+    return diretorio_inicial
+
+
+PASTA_WEB = localizar_pasta_web(BASE_DIR, RAIZ_PROJETOS)
 app = Flask(__name__, template_folder=PASTA_WEB, static_folder=PASTA_WEB, static_url_path="")
 
 
 # ==========================================
-# MÓDULO 1: BANCO DE DADOS (SQLITE) E ROTAS FLASK
+# CAMADA DE DADOS (SQLITE REFATORADO)
 # ==========================================
-
-def conectar_banco():
+def obter_conexao() -> sqlite3.Connection:
+    """Retorna uma conexão ativa com o banco SQLite."""
     return sqlite3.connect(ARQUIVO_BANCO)
 
 
-def inicializar_banco():
-    conn = conectar_banco()
-    cursor = conn.cursor()
-    # Cria a tabela de usuários com ID automático, e-mail único, senha e total de partidas jogadas
-    cursor.execute("""
-        CREATE TABLE IF NOT EXISTS usuarios (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            email TEXT UNIQUE NOT NULL,
-            senha TEXT NOT NULL,
-            partidas_jogadas INTEGER DEFAULT 0
+def inicializar_banco() -> None:
+    """Garante a criação da tabela de usuários ao iniciar a aplicação."""
+    with obter_conexao() as conn:
+        conn.execute("""
+            CREATE TABLE IF NOT EXISTS usuarios (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                email TEXT UNIQUE NOT NULL,
+                senha TEXT NOT NULL,
+                partidas_jogadas INTEGER DEFAULT 0
+            )
+        """)
+
+
+def buscar_usuario(email: str):
+    """Consulta senha e total de partidas pelo e-mail."""
+    with obter_conexao() as conn:
+        cursor = conn.execute(
+            "SELECT senha, partidas_jogadas FROM usuarios WHERE email = ?",
+            (email,)
         )
-    """)
-    conn.commit()
-    conn.close()
+        return cursor.fetchone()
+
+
+def cadastrar_usuario(email: str, senha: str) -> tuple[bool, str]:
+    """Valida e insere um novo usuário no banco de dados."""
+    if "@" not in email or "." not in email:
+        return False, "Digite um e-mail válido."
+    if len(senha) < MIN_TAMANHO_SENHA:
+        return False, f"A senha deve ter no mínimo {MIN_TAMANHO_SENHA} dígitos."
+
+    try:
+        with obter_conexao() as conn:
+            conn.execute(
+                "INSERT INTO usuarios (email, senha) VALUES (?, ?)",
+                (email, senha)
+            )
+        return True, "Conta salva no Banco de Dados (SQLite)! Agora clique em Entrar."
+    except sqlite3.IntegrityError:
+        return False, "Este e-mail já está cadastrado no banco de dados!"
+
+
+def incrementar_partidas(email: str) -> int:
+    """Soma +1 partida jogada e retorna o total atualizado."""
+    with obter_conexao() as conn:
+        conn.execute(
+            "UPDATE usuarios SET partidas_jogadas = partidas_jogadas + 1 WHERE email = ?",
+            (email,)
+        )
+        cursor = conn.execute(
+            "SELECT partidas_jogadas FROM usuarios WHERE email = ?",
+            (email,)
+        )
+        resultado = cursor.fetchone()
+        return resultado[0] if resultado else 1
 
 
 inicializar_banco()
 
 
+# ==========================================
+# ROTAS WEB (FLASK)
+# ==========================================
 @app.route("/", methods=["GET", "POST"])
 def pagina_inicial():
     mensagem = None
     tipo_msg = ""
     canal = None
     partidas = 0
+    email_form = request.form.get("email", "").strip().lower()
 
     if request.method == "POST":
-        email = request.form.get("email", "").strip().lower()
         senha = request.form.get("senha", "").strip()
         acao = request.form.get("acao")
 
-        conn = conectar_banco()
-        cursor = conn.cursor()
-
         if acao == "login":
-            cursor.execute("SELECT senha, partidas_jogadas FROM usuarios WHERE email = ?", (email,))
-            resultado = cursor.fetchone()
-
-            if resultado and resultado[0] == senha:
-                canal = email.split("@")[0]
-                partidas = resultado[1]
+            dados_usuario = buscar_usuario(email_form)
+            if dados_usuario and dados_usuario[0] == senha:
+                canal = email_form.split("@")[0]
+                partidas = dados_usuario[1]
             else:
-                mensagem = "E-mail ou senha incorretos!"
-                tipo_msg = "erro"
+                mensagem, tipo_msg = "E-mail ou senha incorretos!", "erro"
 
         elif acao == "cadastro":
-            if "@" not in email or "." not in email:
-                mensagem = "Digite um e-mail válido."
-                tipo_msg = "erro"
-            elif len(senha) < 4:
-                mensagem = "A senha deve ter no mínimo 4 dígitos."
-                tipo_msg = "erro"
-            else:
-                try:
-                    cursor.execute("INSERT INTO usuarios (email, senha) VALUES (?, ?)", (email, senha))
-                    conn.commit()
-                    mensagem = "Conta salva no Banco de Dados (SQLite)! Agora clique em Entrar."
-                    tipo_msg = "sucesso"
-                except sqlite3.IntegrityError:
-                    mensagem = "Este e-mail já está cadastrado no banco de dados!"
-                    tipo_msg = "erro"
+            sucesso, mensagem = cadastrar_usuario(email_form, senha)
+            tipo_msg = "sucesso" if sucesso else "erro"
 
-        conn.close()
+    return render_template(
+        "index.html",
+        mensagem=mensagem,
+        tipo_msg=tipo_msg,
+        canal=canal,
+        email_usuario=email_form,
+        partidas=partidas
+    )
 
-    return render_template("index.html", mensagem=mensagem, tipo_msg=tipo_msg, canal=canal, email_usuario=request.form.get("email", ""), partidas=partidas)
 
 @app.route("/jogar", methods=["POST"])
 def iniciar_jogo():
     canal = request.form.get("canal", "Streamer")
     email_usuario = request.form.get("email_usuario", "").strip().lower()
-
-    # Atualiza o contador de partidas jogadas no banco de dados
-    conn = conectar_banco()
-    cursor = conn.cursor()
-    cursor.execute("UPDATE usuarios SET partidas_jogadas = partidas_jogadas + 1 WHERE email = ?", (email_usuario,))
-    cursor.execute("SELECT partidas_jogadas FROM usuarios WHERE email = ?", (email_usuario,))
-    row = cursor.fetchone()
-    partidas = row[0] if row else 1
-    conn.commit()
-    conn.close()
+    partidas = incrementar_partidas(email_usuario)
 
     subprocess.Popen([sys.executable, __file__, "--jogar", canal])
     return render_template(
