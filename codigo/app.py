@@ -12,22 +12,12 @@ from flask import Flask, render_template, request
 # CONSTANTES E CONFIGURAÇÃO DE CAMINHOS
 # ==========================================
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-RAIZ_PROJETOS = os.path.abspath(os.path.join(BASE_DIR, "..", ".."))
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 ARQUIVO_BANCO = os.path.join(BASE_DIR, "banco.db")
 MIN_TAMANHO_SENHA = 4
 
-
-def localizar_pasta_web(diretorio_inicial: str, diretorio_busca: str) -> str:
-    """Procura recursivamente a pasta que contém o index.html."""
-    for raiz, _, arquivos in os.walk(diretorio_busca):
-        if any(arq.lower() == "index.html" for arq in arquivos):
-            return raiz
-    return diretorio_inicial
-
-
-PASTA_WEB = localizar_pasta_web(BASE_DIR, RAIZ_PROJETOS)
+PASTA_WEB = os.path.abspath(os.path.join(BASE_DIR, "..", "interface"))
 app = Flask(__name__, template_folder=PASTA_WEB, static_folder=PASTA_WEB, static_url_path="")
-
 
 # ==========================================
 # CAMADA DE DADOS (SQLITE REFATORADO)
